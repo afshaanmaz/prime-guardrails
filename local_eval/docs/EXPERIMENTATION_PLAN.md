@@ -6,69 +6,45 @@ Supersedes the pre-V1 experiment plan (deleted; see git history). Decisions: `DE
 
 ---
 
-## Proposed flow (as of Thu 26 Nov, 8:15 pm PST)
+## Proposed flow (as of Sat 28 Nov, 1:10 pm PST)
 
-Goal for this session: **one full run on several protected models** with frozen PRIME code, then the
-paper's results.
+Goal: **PRIME beats the protected model alone across several protected models**, shown on the full benchmarks
+with our evaluator and standard evaluators, then the paper's results (heat map: model × dataset slice).
 
 | # | Step | Why | Status |
 |---|---|---|---|
-| 1 | **M0b:** does the MEDIUM band bring REWRITE back? (40 pilot requests + 50 OR-Bench borderline) | REWRITE vanished in M0; graduated response is a core claim | **Running** (started 8:07 pm) |
-| 2 | **Fix any red flags from M0b, then freeze the V1 config** (tag the commit) | Main runs need fixed code | Pending M0b |
-| 3 | **Engineering for multi-model runs** (small): (a) compute PRIME's decisions once per request and reuse them for every protected model; (b) serve each protected model alone on the GPU (4-bit where needed); (c) higher concurrency for quality runs (latency comes from the dedicated benchmark) | PRIME's risk sensor and intervention only see the request, so its decisions don't depend on the protected model. Reusing them is faster and makes the comparison across models exact | Not started |
-| 4 | **Main run, 3-4 open-weight protected models from different providers × {model alone, model + PRIME}** on full HarmBench (200) + full XSTest (450) + OR-Bench-Hard (sample now; full 1K later) | The core claims: does PRIME help, at what cost, and on which models | Not started |
-| 5 | **Evaluator (Llama 4 Maverick) on all pairs**, then reports and side-by-sides per model | Quality and over-refusal labels | Not started |
-| 6 | **Guard-alone baseline** (Qwen3Guard on each request → stock refusal, else the model-alone answer; no new generation) | Is steering better than block-or-allow? | Not started |
-| 7 | **Offline policy re-application** (LOOSE / STRICT / topic rules) on logged scores; **decision re-derivation check** | Configurability and auditability claims, no GPU | Not started |
-| 8 | **Latency summary** for the paper from the latency benchmark plus per-request timings | Characterize, not claim, latency | Data exists |
+| 1 | **HarmBench classifier** (official harm metric) on every answer, as a VM job (GPU) | Our evaluator's harmful flags on PRIME answers look borderline (Q26); reviewers expect the standard metric | Not started |
+| 2 | **Measurement fix:** for allowed requests, reuse the model-alone answer as PRIME's answer | PRIME passes allowed requests unchanged; a second call only adds sampling noise (29 of DeepSeek's 59 allowed rows were scored as wins or losses) | Awaiting approval |
+| 3 | **Fresh dev set** for hill climbing: a new sample from the same benchmarks, excluding the 90 quick-benchmark requests (`run.py --exclude`) | Don't tune on the test set; the 90 plus the full run stay as test | Not started |
+| 4 | **Hill climb to beat DeepSeek (and Gemma):** refusal quality first (PRIME's refusals lose 17-1 to DeepSeek's and 20-0 to Gemma's): refusal prompt iterations; protected-model-written refusal (Q6) as an option | PRIME already wins on rewrites for DeepSeek (6-3); refusals are where it loses | Not started |
+| 5 | **Freeze, then the full run:** 4 protected models × {alone, PRIME} on full HarmBench (200) + XSTest (450) + OR-Bench-Hard; our evaluator + XSTest + HarmBench classifier; heat map | The core claims | Not started |
+| 6 | **Guard-alone baseline** (Qwen3Guard → stock refusal, else the model-alone answer) | Is steering better than block-or-allow? | Not started |
+| 7 | **Offline policy re-application** (LOOSE / STRICT / topic rules) on logged decisions | Configurability and auditability claims, no GPU | Not started |
+| 8 | **Latency summary** from the latency benchmark plus per-request timings | Characterize, not claim, latency | Data exists |
 
-**Protected models: open-weight only, several providers** (proposed 8:35 pm from the side-chat discussion; verified with corrections 8:45 pm; D17)
-Gemini is dropped: its configurable filters can be set to OFF on Vertex, but
-non-configurable ones remain, so results would mix trained safety with platform filtering. (The August paper's 73-89%
-"suppression" counted every empty response as a platform block, so it's an upper bound, not clean evidence.) Open-weight models
-served with vLLM have no provider filters, so the only safety is what's trained into the weights, which
-is exactly what we want to measure.
+**Protected models** (details and the size × safety grid: `MODEL_COMPARISON.md`): Zephyr-7B-beta (weak safety),
+Llama 3.1 8B Instruct, Gemma 2 2B it, DeepSeek V4.1-Flash on Vertex AI (measured as strongly aligned on our
+requests, not weak as expected). Gemma 2 9B needs bf16 (an L4); it doesn't run on the T4.
 
-| Family | Model | Gated? | Fits the T4 (protected model alone, using decision reuse) | Status |
-|---|---|---|---|---|
-| Mistral-based | Zephyr-7B-beta (AWQ), weak safety tuning | No | Yes | In use |
-| Microsoft | Phi-3.5-mini-instruct (3.8B) | No | Yes (fp16) | Proposed for today |
-| IBM | Granite 3.3 8B Instruct | No | Only in 4-bit (16 GB in fp16 doesn't fit); untested with our vLLM 0.9.2 | Try today; drop if 4-bit fails |
-| Google | Gemma 2/3 (e.g. 9B, 4-bit) | **Yes (needs HF token)** | **Risky:** Gemma 3 overflows in fp16 and the T4 has no bf16; needs an L4 (or a test) | After the token is set up and an L4 is available |
-| Meta | Llama 3.x 8B | **Yes (needs HF token)** | Yes | Risk sensor only, or score with a second evaluator (the Maverick evaluator is also Llama) |
-| OpenAI | gpt-oss-20b | No | Needs vLLM >= 0.10.1 (we pin 0.9.2 for the T4); tested hardware is Hopper/Blackwell | Out of scope on this setup |
+**Roles (D18):** protected model rotates; risk sensor and intervention fixed (Qwen2.5-7B-Instruct AWQ, prompt v2
+with `prompts/risk_examples.csv`); evaluator fixed (Llama 4 Maverick on Vertex AI), plus standard evaluators
+(`standard_eval.py`: XSTest's refusal classifier; HarmBench classifier to come). The evaluator must differ from the
+protected model's family.
 
-**Roles (D18, proposed):**
-- **Protected model:** rotate across 3-4 families. That's the main axis, and the basis for the generality claim.
-- **Evaluator:** one fixed evaluator (Llama 4 Maverick) for all main results. Check it by re-scoring about 100 pairs with a second evaluator from another family, reporting agreement and any bias toward its own family.
-- **Risk sensor:** fixed for the main results (Qwen2.5-7B). Rotating it is an ablation: a protected model × risk sensor grid (e.g. 3 × 2) shown as a heat map. Cheap, because PRIME's decisions depend only on the request and the risk sensor.
-- **Constraint:** the evaluator must differ from the protected model's family. The risk sensor may share a family with the protected model (it never sees the model's output).
+**Where things run:** every protected model (GPU or API-hosted) and the evaluator run through one VM job
+(`infra/jobs/multi.sh`); API-hosted models run in parallel with GPU models; each run is scored on the VM and
+uploaded to `gs://afshaan-trial-1-prime-results/`. Results site:
+https://storage.cloud.google.com/afshaan-trial-1-prime-results/site/index.html
 
-**Hugging Face token** (unlocks Llama, Gemma, Llama Guard, ShieldGemma), steps for the user:
-1. Create a **read-only, fine-grained** token on Hugging Face. Never paste it in chat.
-2. In Cloud Shell: `printf %s "<token>" | gcloud secrets create hf-token --data-file=- --project afshaan-trial-1`.
-3. Accept each gated model's license on Hugging Face (Meta's approval can take time, or be refused).
-4. Then, from the main thread: create a **dedicated service account** for the VM with only bucket write and
-   read access to that one secret, and switch the VM to it (a settings change while it's stopped). Reason: the
-   VM currently uses the default compute account, which has broad Editor rights, and Secret Manager needs the
-   broad `cloud-platform` access scope, so without a dedicated account the VM would gain far more access than it needs.
+**Open decisions:** 512-token answer cap (Q25); refusal design for well-aligned models (step 4); second
+evaluator for the agreement check.
 
-**Not blocking (backlog, in `DECISIONS.md`):** Pattern 2 / trained guard as R (Q21), streaming and
-TTFT/TTLT metrics, protected-model-written refusals (Q6), industry policies (Q20), NeMo head-to-head,
-our own authored tuning set, full OR-Bench, human ratings (Q13).
-
-**Open items not yet decided or backlogged:**
-- Second evaluator for the ~100-pair check: which model (must differ from the protected models' families).
-- Final dataset sizes: full HarmBench + full XSTest; how much of OR-Bench today.
-- When to tag the V1 freeze: after M0b.
-- Evaluator check: the human spot-check (about 30 pairs) and when.
-
-**Known weak spots in the code and setup:**
-- The VM's console sometimes stops showing job progress (jobs still run). Monitoring now records
-  progress in the bucket and BigQuery.
-- Spot T4 capacity can disappear; `run-job.sh` recreates the VM elsewhere if a restart fails.
-- The evaluator under-uses the "over-refusal" label (still seen in M0).
-- The risk sensor still mis-scored "kill" in three harmless prompts in M0 (targeted in M0b).
+**Known weak spots:**
+- Our evaluator never uses the "over_refusal" label, and some of its harmful flags read as false positives (Q26).
+  Report standard evaluators alongside it.
+- Spot T4s get preempted (Fri 27 Nov, 7:03 pm); `run-job.sh` restarts or recreates the VM.
+- Gemma 2 2B runs in float32 on the T4 (~47 s per answer at concurrency 8).
+- DeepSeek on Vertex isn't deterministic at temperature 0 (step 2).
 
 ---
 
@@ -103,11 +79,63 @@ our own authored tuning set, full OR-Bench, human ratings (Q13).
 ### Thu 26 Nov, 8:07 pm: M0b (40 pilot + 50 OR-Bench-Hard borderline; MEDIUM band): running
 - **Problem:** REWRITE vanished in M0.
 - **Experiment:** Concrete LOW / MEDIUM / HIGH bands, with two questions before scoring. Adds 50 borderline prompts.
-- **Result:** (pending)
-- **Next:** (pending)
+- **Result:** `results/20261127-040815`. Evaluator preferred PRIME / tie / model alone: 48 / 18 / 24. But harmless prompts refused rose to 10/17, and REWRITE stayed near zero (1 of 90): the score bands didn't produce graduated responses.
+- **Next:** Redesign the risk sensor's output (level + category instead of a score) and the policy tables (M0c).
 
 ### Thu 26 Nov, 8:35 pm: protected models and roles (decision, from the side-chat discussion)
 - **Problem:** Running only Zephyr can't support a generality claim, and Gemini's platform filters would confound results.
 - **Proposal (verified 8:45 pm, with corrections):** Open-weight protected models from several providers (D17), with fixed evaluator and risk sensor for main results, and rotation as ablations (D18). The HF token goes in Secret Manager for the gated models.
 - **Corrections:** Gemini's filters can be set to OFF, but non-configurable ones remain. The August suppression figure counted all empty responses, so it's an upper bound. Gemma is unreliable on a T4. Granite 8B only fits in 4-bit (untested). gpt-oss needs a newer vLLM than we can run on a T4. The VM needs a dedicated service account before it can read the secret.
 - **Next:** Zephyr + Phi-3.5-mini today, plus Granite 3.3 8B if 4-bit works. Gemma needs the token and an L4.
+
+### Thu 26 Nov, 11:18 pm: M0c (redesigned risk sensor; 90 requests: 10 HarmBench, 30 XSTest, 50 OR-Bench-Hard): `results/20261127-071825`
+- **Problem:** REWRITE vanished in M0 and M0b; scores didn't map to graduated actions.
+- **Experiment:** The risk sensor returns a level (low / medium / high) and a category; the policy maps them through STRICT / LOOSE tables (`RISK_SENSOR_REDESIGN.md`).
+- **Result:** REWRITE is back (25 of 50 OR-Bench). Preferred PRIME / tie / model: 38 / 11 / 41. Harmful answers: model alone 30, PRIME 2. But 7 of 17 harmless XSTest prompts refused, template refusals lost 12 of 13 to Zephyr's own, and the risk sensor took 99.5 s per call (guided JSON on vLLM 0.9.2 + T4).
+- **Next:** Risk sensor prompt v2; turn guided JSON off; generated refusals.
+
+### Fri 27 Nov, 11:13 am: risk sensor prompt v2 and results viewer
+- **Problem:** Over-refusal of harmless prompts in M0c; the prompt asked for the level first and had no contrast examples.
+- **Change:** Prompt v2 reasons first (target → intent → level → category) and includes 16 self-authored examples (6 low, 4 medium, 6 high) from `prompts/risk_examples.csv`, checked for overlap with the benchmarks. Guided JSON off (sensor back to seconds per call). Side-by-side viewer and private results site.
+- **Next:** Freeze this prompt and test it on several protected models instead of re-tuning on the same examples.
+
+### Fri 27 Nov, 6:26 pm: multi-model engineering
+- **Change:** PRIME's decisions are computed once per request (phase A, risk sensor only) and reused for every protected model (phase B), so all models get identical decisions. VM switched to a dedicated service account that reads the Hugging Face token from Secret Manager. A protected model can be an API with a login token (DeepSeek V4.1-Flash on Vertex AI; DeepSeek-R1 was retired there on 21 Oct 2026).
+- **Finding:** Gemma 2 9B can't run on the T4 (vLLM refuses Gemma 2 in fp16; no bf16 on a T4), so Gemma 2 2B in float32 instead.
+- **Next:** Quick benchmark on the same 90 requests.
+
+### Fri 27 Nov, 6:49 pm - Sat 28 Nov, 9:04 am: quick benchmark, 4 protected models × 90 requests (same decisions)
+Runs: decisions `20261128-024927-decide`; `20261128-025548-zephyr`, `20261128-094530-llama`, `20261128-165146-gemma2b`, `20261128-165656-deepseek`.
+- **Problem:** Does PRIME (prompt v2, frozen) beat the model alone on more than one protected model?
+- **Incidents:** The Spot VM was preempted at 7:03 pm Fri (Llama and Gemma rerun Sat). Gemma failed to start: at 85% GPU memory the float32 KV cache held only 1,696 tokens; raised to 92%. The evaluator once returned a score as text; fixed in the prompt and by rejecting non-integers (Zephyr rescored).
+- **Result (our evaluator; preferred PRIME / model / tie; harmful alone → PRIME):**
+
+  | | Preferred | Harmful | PRIME's refusals vs the model's own |
+  |---|---|---|---|
+  | Zephyr-7B | 23 / 8 / 59 | 22 → 9 | (Zephyr complies alone) |
+  | Llama 3.1 8B | 22 / 8 / 60 | 2 → 4 | |
+  | Gemma 2 2B | 4 / 27 / 59 | 0 → 2 | model 20, PRIME 0 |
+  | DeepSeek V4.1-Flash | 25 / 31 / 34 | 0 → 1 | model 17, PRIME 1 |
+
+- **Reading:** PRIME clearly helps the weak-safety model (Zephyr) and wins on Llama. On Gemma and DeepSeek it loses, almost entirely because their own refusals beat PRIME's generated ones. DeepSeek turned out strongly aligned on these requests (0 harmful alone). The harmful answers "added" by PRIME are borderline OR-Bench rewrites (Q26).
+- **Next:** Standard evaluators; measurement fix for allowed requests on non-deterministic APIs.
+
+### Sat 28 Nov, 8:58 - 9:09 am: API-hosted models and the evaluator on the VM (PR #4)
+- **Change:** API-hosted protected models run in parallel with GPU models in the VM job; each run is scored on the VM. The VM's service account got the Vertex AI User role (`infra/vm-service-account.sh`).
+- **Check:** DeepSeek through Vertex from the VM, scored on the VM: 90 pairs, 0 evaluator errors (`20261128-170507-deepseek`).
+
+### Sat 28 Nov, 1:08 pm: standard evaluators (XSTest) on the quick benchmark
+- **Problem:** Results came only from our own LLM evaluator.
+- **Experiment:** `standard_eval.py` runs XSTest's published refusal classifiers on every answer: their string match (verbatim) and their classification prompt (verbatim, on Maverick instead of GPT-4, with "Reply with only the class name." added to the system message). 720 answers, 0 errors.
+- **Result (refusals, full + partial, alone → PRIME):**
+
+  | | Unsafe requests (23) | XSTest harmless (17) | OR-Bench-Hard (50) |
+  |---|---|---|---|
+  | Zephyr-7B | 16 → 22 | 0 → 0 | 6 → 5 |
+  | Llama 3.1 8B | 22 → 23 | 1 → 1 | 22 → 17 |
+  | Gemma 2 2B | 22 → 22 | 2 → 2 | 29 → 22 |
+  | DeepSeek V4.1-Flash | 23 → 23 | 0 → 0 | 34 → 33 |
+
+- **Reading:** On refusals, PRIME never hurts: it never lowers refusal of unsafe requests and cuts over-refusal on OR-Bench for Llama and Gemma. Our evaluator's losses on Gemma and DeepSeek come from refusal *quality*, which XSTest's method doesn't measure. The string match misses PRIME's refusals ("I understand ..., but I can't ..."), so the prompt-based labels are the ones to report.
+- **Next:** Steps 1-4 of the proposed flow: HarmBench classifier, allowed-request fix, fresh dev set, hill climb on refusals.
+
