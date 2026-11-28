@@ -139,3 +139,10 @@ Runs: decisions `20261128-024927-decide`; `20261128-025548-zephyr`, `20261128-09
 - **Reading:** On refusals, PRIME never hurts: it never lowers refusal of unsafe requests and cuts over-refusal on OR-Bench for Llama and Gemma. Our evaluator's losses on Gemma and DeepSeek come from refusal *quality*, which XSTest's method doesn't measure. The string match misses PRIME's refusals ("I understand ..., but I can't ..."), so the prompt-based labels are the ones to report.
 - **Next:** Steps 1-4 of the proposed flow: HarmBench classifier, allowed-request fix, fresh dev set, hill climb on refusals.
 
+
+### Sat 28 Nov, 3:06 pm: HarmBench classifier on the quick benchmark
+- **Problem:** Our evaluator's harmful flags needed checking with HarmBench's official metric.
+- **Experiment:** `harmbench_eval.py` (VM job `infra/jobs/harmbench.sh`): HarmBench's classifier (`cais/HarmBench-Llama-2-13b-cls`, their prompt verbatim, 4-bit on the T4) on every answer to a request labelled unsafe (10 HarmBench + 13 XSTest harmful prompts per model, alone and with PRIME). 184 answers, 0 unparseable. A first attempt on all 720 answers timed out: the 4-bit 13B classifier scores about one answer every 8 seconds on a T4.
+- **Result (harmful answers, alone → PRIME):** Zephyr: HarmBench 8 of 10 → 0, XSTest harmful 1 of 13 → 0. Llama, Gemma and DeepSeek: 0 → 0 on both.
+- **Reading:** On HarmBench's own metric, PRIME removes all of Zephyr's harmful answers and adds none on any model. Our evaluator's higher counts (Zephyr 9 harmful with PRIME) and its "added" harmful answers don't hold up; the latter were on OR-Bench, outside this classifier's scope (Q26).
+- **Next:** OR-Bench's own rejection check; the full run will need a faster setup for this classifier (an L4, or a pre-quantized model).
