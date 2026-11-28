@@ -11,7 +11,8 @@
 #   SIZES       per-dataset sample, e.g. "harmbench=50 xstest=100"; default: full run.datasets
 #   DECISIONS   gs://.../<decide_run_id> to reuse instead of running phase A
 #   TITLE       short title for the results site
-#   EVALUATE    1 (default): score each run on the VM (evaluate.py + report.py) before uploading it; 0 to skip.
+#   EVALUATE    1 (default): score each run on the VM before uploading it (evaluate.py + report.py + standard_eval.py),
+#               then HarmBench's classifier on all of this job's runs at the end (GPU); 0 to skip.
 #               The evaluator and API-hosted protected models are called with the VM's service account,
 #               which needs the Vertex AI User role.
 set -uo pipefail
@@ -64,7 +65,7 @@ finish() {  # G: score the model's newest run (unless EVALUATE=0), then upload i
   [[ -n "$RUN" ]] || { echo "phase B $G: no run directory"; return 1; }
   mkdir -p "$RUN/logs"; cp logs/run-$G.out "$RUN/logs/" 2>/dev/null
   if [[ "$EVALUATE" == 1 ]]; then
-    { python evaluate.py "$RUN" && python report.py "$RUN"; } > logs/eval-$G.out 2>&1 \
+    { python evaluate.py "$RUN" && python report.py "$RUN" && python standard_eval.py "$RUN"; } > logs/eval-$G.out 2>&1 \
       && echo "scored $G: $(grep -o 'Evaluated .* errors)' logs/eval-$G.out)" || echo "phase B $G: scoring failed (see logs/eval-$G.out)"
     cp logs/eval-$G.out "$RUN/logs/" 2>/dev/null
   fi
@@ -96,4 +97,19 @@ for G in $GENERATORS; do
   finish "$G" &
 done
 wait
+
+# HarmBench's classifier needs the GPU, so it runs once the protected models are done (answers to unsafe requests only).
+if [[ "$EVALUATE" == 1 ]]; then
+  ./serve.sh stop >/dev/null
+  RUNS_DONE=(); for G in $GENERATORS; do R=$(ls -td results/*-"$G" 2>/dev/null | head -1); [[ -s "$R/traces.jsonl" ]] && RUNS_DONE+=("$R"); done
+  if (( ${#RUNS_DONE[@]} )); then
+    uv pip install -q "bitsandbytes>=0.45.3"
+    if timeout 60m python harmbench_eval.py "${RUNS_DONE[@]}" > logs/harmbench.out 2>&1; then
+      grep -E "unparseable" logs/harmbench.out
+      for R in "${RUNS_DONE[@]}"; do gcloud storage cp "$R/harmbench_cls.jsonl" "gs://$BUCKET/$(basename "$R")/" --quiet; done
+    else
+      echo "HarmBench classifier failed or timed out"; gcloud storage cp logs/harmbench.out "gs://$BUCKET/jobs/$JOB_ID/harmbench.out" --quiet
+    fi
+  fi
+fi
 echo "multi done"

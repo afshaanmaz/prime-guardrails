@@ -74,6 +74,7 @@ async def main(args):
         make_sensor(j, rchat, policy),
         policy,
         intervener=rchat,
+        strip_thinking=bool(g.get("strip_thinking")),
     )
     decisions = None
     if args.decisions:                       # stored PRIME decisions, keyed by request id
