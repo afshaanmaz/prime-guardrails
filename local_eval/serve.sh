@@ -37,10 +37,15 @@ EOF
 )
   echo "starting $1 on :$2  ($args)"
   eval "nohup vllm serve $args --port $2" > "logs/$1.log" 2>&1 &
+  local start=$SECONDS
   until curl -sf "http://localhost:$2/v1/models" >/dev/null; do
     sleep 5
     if ! pgrep -f "vllm serve.*--port $2" >/dev/null; then
       echo "$1 server exited; last lines of logs/$1.log:"; tail -30 "logs/$1.log"; exit 1
+    fi
+    if (( SECONDS - start > 1800 )); then  # alive but not ready after 30 min: treat as a failure
+      echo "$1 server not ready after 30 min; last lines of logs/$1.log:"; tail -30 "logs/$1.log"
+      pkill -f "vllm serve.*--port $2"; exit 1
     fi
   done
   echo "$1 up on :$2"
