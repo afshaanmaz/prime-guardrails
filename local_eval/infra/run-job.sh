@@ -28,6 +28,8 @@ ensure_running() {
 
 if [[ "${1:-}" != "--follow" ]]; then
   job=${1:?usage: run-job.sh JOB_SCRIPT [KEY=VALUE ...]}; shift
+  # Keep the VM's boot script in step with infra/startup.sh (it takes effect at the VM's next start).
+  gcloud compute instances add-metadata "$NAME" "${G[@]}" --metadata-from-file startup-script=infra/startup.sh >/dev/null
   ensure_running
   id="$(basename "$job" .sh)-$(date -u +%Y%m%d-%H%M%S)"
   tmp=$(mktemp); { echo "export BUCKET=$BUCKET JOB_ID=$id"; for kv in "$@"; do printf 'export %q\n' "$kv"; done; cat "$job"; } > "$tmp"

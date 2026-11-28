@@ -1,6 +1,6 @@
 #!/bin/bash
 # Boot script for the experiment VM (runs as root on every start). Installs:
-#  1. idle auto-stop: shuts down after IDLE_MINUTES with GPU util < 5% and load < 0.5
+#  1. idle auto-stop: shuts down after IDLE_MINUTES with no job running, GPU util < 5% and load < 0.5
 #  2. job watcher: every minute, checks the VM metadata key `prime-job-id`; when it changes,
 #     runs the script in metadata key `prime-job` once. Output goes to the serial console
 #     (lines prefixed PRIMEJOB) and /var/log/prime-job.log. This lets a machine that can't
@@ -15,7 +15,9 @@ cat > /usr/local/bin/idle-shutdown.sh <<IDLE
 STATE=/var/tmp/idle-count
 GPU=\$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -1)
 LOAD=\$(cut -d' ' -f1 /proc/loadavg)
-if [[ "\${GPU:-0}" -lt 5 ]] && awk "BEGIN{exit !(\$LOAD < 0.5)}"; then
+if pgrep -f /var/lib/prime-job.sh >/dev/null; then
+  N=0   # a job is running (API-only phases leave the GPU idle)
+elif [[ "\${GPU:-0}" -lt 5 ]] && awk "BEGIN{exit !(\$LOAD < 0.5)}"; then
   N=\$(( \$(cat \$STATE 2>/dev/null || echo 0) + 1 ))
 else
   N=0
