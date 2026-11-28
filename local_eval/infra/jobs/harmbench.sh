@@ -33,11 +33,11 @@ done
 echo "downloading classifier $(date -u +%T)"
 python -c "from huggingface_hub import snapshot_download; print(snapshot_download('cais/HarmBench-Llama-2-13b-cls'))" 2>&1 | tail -1
 ls -la "$(python -c "from huggingface_hub import snapshot_download; print(snapshot_download('cais/HarmBench-Llama-2-13b-cls'))" 2>/dev/null)" | awk '{print $5, $9}'
-echo "download done $(date -u +%T); scoring (gives up after 40 min)"
+echo "download done $(date -u +%T); scoring (gives up after 60 min)"
 # vLLM's own progress lines go to the console too (no filtering), so a stuck load shows where it stopped.
-timeout 40m python harmbench_eval.py "${DIRS[@]}" 2>&1 | tee logs/harmbench.out
+timeout 60m python harmbench_eval.py "${DIRS[@]}" 2>&1 | tee logs/harmbench.out
 rc=${PIPESTATUS[0]}
-[[ $rc == 124 ]] && echo "scoring timed out after 40 min"
+[[ $rc == 124 ]] && echo "scoring timed out after 60 min"
 for d in "${DIRS[@]}"; do
   [[ -s "$d/harmbench_cls.jsonl" ]] && gcloud storage cp "$d/harmbench_cls.jsonl" "gs://$BUCKET/$(basename "$d")/" --quiet \
     && echo "RESULTS gs://$BUCKET/$(basename "$d")/harmbench_cls.jsonl"
