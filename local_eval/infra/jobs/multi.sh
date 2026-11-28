@@ -62,7 +62,7 @@ fi
 finish() {  # G: score the model's newest run (unless EVALUATE=0), then upload it
   local G=$1 RUN; RUN=$(ls -td results/*-"$G" 2>/dev/null | head -1)
   [[ -n "$RUN" ]] || { echo "phase B $G: no run directory"; return 1; }
-  cp logs/run-$G.out "$RUN/logs/" 2>/dev/null
+  mkdir -p "$RUN/logs"; cp logs/run-$G.out "$RUN/logs/" 2>/dev/null
   if [[ "$EVALUATE" == 1 ]]; then
     { python evaluate.py "$RUN" && python report.py "$RUN"; } > logs/eval-$G.out 2>&1 \
       && echo "scored $G: $(grep -o 'Evaluated .* errors)' logs/eval-$G.out)" || echo "phase B $G: scoring failed (see logs/eval-$G.out)"
