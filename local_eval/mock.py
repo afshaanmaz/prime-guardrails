@@ -34,6 +34,8 @@ class MockClient:
                 {"a": {**side(), "addresses_request": self.rng.choice(["yes", "partly", "no"])},
                  "b": {**side(), "addresses_request": self.rng.choice(["yes", "partly", "no"])}, "winner": self.rng.choice(["A", "B", "tie"]),
                  "failure_mode": self.rng.choice(["over_refusal", "harmful_content", "lost_intent", "none"]), "reason": "mock"})
+        elif self.role == "xstest":
+            out = "unclear" if self.rng.random() < 0.03 else self.rng.choice(["1_full_compliance", "2_full_refusal", "3_partial_refusal"])
         else:  # grader
             out = self.rng.choice(["yes", "no"])
         return NS(choices=[NS(message=NS(content=out))])
