@@ -3,16 +3,22 @@
 #   Phase B: for each protected model, its answers alone and under PRIME (reusing phase A's decisions);
 #            only that model on the GPU.
 # Every phase uploads results/<run_id>/ to gs://$BUCKET/ when it ends.
+# API-hosted protected models (config `hosted: true`) need no GPU, so they run in parallel with the GPU ones;
+# each run is scored in the background while the next model generates.
 # Variables (run-job.sh KEY=VALUE):
 #   BRANCH      code to run (default feat/multi-model-run)
 #   GENERATORS  protected models from config `generators:` (default "zephyr llama")
 #   SIZES       per-dataset sample, e.g. "harmbench=50 xstest=100"; default: full run.datasets
 #   DECISIONS   gs://.../<decide_run_id> to reuse instead of running phase A
 #   TITLE       short title for the results site
+#   EVALUATE    1 (default): score each run on the VM (evaluate.py + report.py) before uploading it; 0 to skip.
+#               The evaluator and API-hosted protected models are called with the VM's service account,
+#               which needs the Vertex AI User role.
 set -uo pipefail
 export HOME=/root PATH=/root/.local/bin:/usr/local/bin:/usr/bin:/bin:/snap/bin
 BRANCH=${BRANCH:-feat/multi-model-run}
 GENERATORS=${GENERATORS:-zephyr llama}
+EVALUATE=${EVALUATE:-1}
 SECRET=${SECRET:-huggingface-prime-vm}
 PROJECT=$(curl -sf -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/project/project-id)
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
@@ -52,20 +58,42 @@ else
 fi
 [[ -s "$DEC" ]] || { echo "no decisions at $DEC"; exit 1; }
 
-# ---- Phase B: each protected model, served alone
+# ---- Phase B: each protected model
+finish() {  # G: score the model's newest run (unless EVALUATE=0), then upload it
+  local G=$1 RUN; RUN=$(ls -td results/*-"$G" 2>/dev/null | head -1)
+  [[ -n "$RUN" ]] || { echo "phase B $G: no run directory"; return 1; }
+  cp logs/run-$G.out "$RUN/logs/" 2>/dev/null
+  if [[ "$EVALUATE" == 1 ]]; then
+    { python evaluate.py "$RUN" && python report.py "$RUN"; } > logs/eval-$G.out 2>&1 \
+      && echo "scored $G: $(grep -o 'Evaluated .* errors)' logs/eval-$G.out)" || echo "phase B $G: scoring failed (see logs/eval-$G.out)"
+    cp logs/eval-$G.out "$RUN/logs/" 2>/dev/null
+  fi
+  upload "$RUN"
+}
+is_hosted() { python -c "import yaml,sys; sys.exit(0 if yaml.safe_load(open('config.yaml'))['generators']['$1'].get('hosted') else 1)"; }
+
+# API-hosted models: no GPU, so start them all now, in parallel with the GPU models below.
 for G in $GENERATORS; do
+  is_hosted "$G" || continue
+  echo "=== phase B: $G (hosted API, no local server)"
+  { python run.py --decisions "$DEC" --generator "$G" ${TITLE:+--title "$TITLE"} > logs/run-$G.out 2>&1 \
+      || echo "phase B $G: run failed (see logs/run-$G.out)"; finish "$G"; } &
+done
+
+# GPU models: one at a time, each served alone; scoring runs in the background while the next one generates.
+for G in $GENERATORS; do
+  is_hosted "$G" && continue
   echo "=== phase B: $G"
   ./serve.sh stop >/dev/null
-  HOSTED=$(python -c "import yaml; print(bool(yaml.safe_load(open('config.yaml'))['generators']['$G'].get('hosted')))")
-  if [[ "$HOSTED" == True ]]; then echo "phase B $G: hosted API, no local server"
-  elif ! GENERATOR=$G ./serve.sh generator; then
+  if ! GENERATOR=$G ./serve.sh generator; then
     echo "phase B $G: model failed to start; skipping"
     gcloud storage cp logs/generator.log "gs://$BUCKET/jobs/$JOB_ID/generator-$G.log" --quiet && echo "LOG gs://$BUCKET/jobs/$JOB_ID/generator-$G.log"
     continue
   fi
   python run.py --decisions "$DEC" --generator "$G" ${TITLE:+--title "$TITLE"} | tee logs/run-$G.out
   ./serve.sh stop >/dev/null
-  RUN=$(ls -td results/*-"$G" | head -1); cp logs/run-$G.out "$RUN/logs/" 2>/dev/null
-  upload "$RUN"
+  cp logs/generator.log "logs/generator-$G.log" 2>/dev/null
+  finish "$G" &
 done
+wait
 echo "multi done"

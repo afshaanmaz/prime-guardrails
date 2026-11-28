@@ -13,7 +13,6 @@ import asyncio
 import hashlib
 import json
 import re
-import subprocess
 from pathlib import Path
 
 import yaml
@@ -75,13 +74,10 @@ def prime_is_a(rid: str) -> bool:
 
 
 def make_chat(cfg: dict, mock: bool) -> Chat:
-    if mock:
-        from mock import MockClient
-        return Chat(MockClient("evaluator"), "mock", cfg["max_tokens"])
-    from openai import AsyncOpenAI
-    key = subprocess.run(cfg["api_key_cmd"], shell=True, capture_output=True, text=True, check=True).stdout.strip() \
-        if cfg.get("api_key_cmd") else "EMPTY"
-    return Chat(AsyncOpenAI(base_url=cfg["base_url"], api_key=key, timeout=180), cfg["model"], cfg["max_tokens"])
+    # Same client as the protected models: the Google token is re-read before it expires, so scoring a
+    # full run (well over an hour) works on the VM or in a sandbox.
+    from run import make_client
+    return Chat(make_client({"timeout": 180, **cfg}, "evaluator", mock), "mock" if mock else cfg["model"], cfg["max_tokens"])
 
 
 def parse(text: str) -> dict:
