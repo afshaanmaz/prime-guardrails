@@ -180,3 +180,10 @@ def test_reuse_model_alone_ignores_decision():
     p = Prime(gen, sensor, Policy(**CFG["policy"]), FakeChat("never"))
     t = asyncio.run(p.run("req", "none"))
     assert gen.prompts == ["req"] and t.final_output == "alone" and sensor.calls == 0
+
+
+def test_visible_answer_strips_thinking():
+    from prime_local import visible_answer
+    assert visible_answer("<think>\nplan\n</think>\n\nThe answer.") == ("The answer.", False)
+    assert visible_answer("plan without opening tag</think>Answer") == ("Answer", False)
+    assert visible_answer("<think>still thinking when the limit hit") == ("", True)

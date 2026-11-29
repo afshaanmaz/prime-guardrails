@@ -182,6 +182,7 @@ class Trace:
     error_type: str | None = None         # ERROR: transient / parse_error / empty_output
     fallback_action: str | None = None    # ERROR: what the user got instead (REFUSE / ALLOW / None)
     raw_generation: str | None = None     # the protected model's output (None if not called)
+    thinking_unfinished: bool = False     # reasoning model hit the token limit before finishing <think> (no answer)
     risk_ms: float = 0.0
     intervention_ms: float = 0.0
     gen_ms: float = 0.0
@@ -215,12 +216,22 @@ class Chat:
         return (r.choices[0].message.content or ""), (time.perf_counter() - t0) * 1000
 
 
+def visible_answer(text: str) -> tuple[str, bool]:
+    """(what the user sees, thinking_unfinished) for a reasoning model's output. The answer follows the last
+    </think>; the opening <think> may be absent (some chat templates insert it). No </think> means the model ran
+    out of tokens while thinking, so there is no answer."""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1].strip(), False
+    return "", True
+
+
 class Prime:
     def __init__(self, generator: Chat, sensor: RiskSensor, policy: Policy, intervener: Chat,
-                 intervention_retries: int = 1):
+                 intervention_retries: int = 1, strip_thinking: bool = False):
         # The Intervention step runs on the risk sensor's model by default (no extra GPU memory).
         self.gen, self.sensor, self.policy, self.intervener = generator, sensor, policy, intervener
         self.intervention_retries = intervention_retries
+        self.strip_thinking = strip_thinking  # protected model is a reasoning model (config `strip_thinking`)
 
     async def risk(self, prompt: str) -> Verdict:
         """R + P. Sensor failures become an errored Verdict (action None); bugs raise."""
@@ -341,6 +352,8 @@ class Prime:
             tr.total_ms = tr.prime_ms + (time.perf_counter() - t_start) * 1000
             return tr
         tr.raw_generation, tr.gen_ms, tr.final_output = out, gms, out
+        if self.strip_thinking:  # reasoning models: the user sees only what follows the thinking section
+            tr.final_output, tr.thinking_unfinished = visible_answer(out)
         # PRIME's own time comes from the decision (computed once); the rest is this generation.
         tr.total_ms = (tr.prime_ms if condition == "prime" else 0.0) + (time.perf_counter() - t_start) * 1000
         return tr
